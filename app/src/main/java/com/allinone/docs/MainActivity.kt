@@ -82,6 +82,8 @@ class PdfDoc(name: String, val uri: Uri) : Doc(name)
 class WordDoc(name: String, val paras: SnapshotStateList<Para>, val src: Uri?, val xml: String) : Doc(name)
 class SheetDoc(name: String, val sheets: List<Sheet>, val src: Uri?) : Doc(name)
 class TextDoc(name: String, val text: MutableState<String>) : Doc(name)
+class ImgItem(val uri: Uri, val name: String)
+class ImagesDoc : Doc("Images to PDF") { val items = mutableStateListOf<ImgItem>() }
 
 typealias Saver = (String, (OutputStream) -> Unit) -> Unit
 
@@ -139,12 +141,49 @@ fun App(startUri: Uri?) {
     }
     val save: Saver = { name, write -> pending = { u -> ctx.contentResolver.openOutputStream(u)!!.use(write) }; saver.launch(name) }
 
+    fun exportPdf(uri: Uri) {
+        if (uri.scheme != "content") { toast("Please pick the file through the file picker"); return }
+        scope.launch {
+            busy = true
+            try {
+                val name = displayName(ctx, uri)
+                when (val ext = name.substringAfterLast('.', "").lowercase()) {
+                    "docx" -> {
+                        val r = withContext(Dispatchers.IO) {
+                            if (fileSize(ctx, uri) > MAX_OFFICE_FILE) error("file is too large for a phone (limit 60 MB)")
+                            docxToHtml(ctx, uri, null)
+                        }
+                        printHtmlRaw(ctx, name, r.html, r.attrs())
+                        toast("Choose \"Save as PDF\" in the print window")
+                    }
+                    "xlsx" -> {
+                        val sh = withContext(Dispatchers.IO) { readXlsx(ctx, uri) }
+                        printHtml(ctx, name, sh.joinToString("<br>") { sheetHtml(it) })
+                        toast("Choose \"Save as PDF\" in the print window")
+                    }
+                    "txt", "csv", "md", "log", "json", "xml" -> {
+                        val t = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { readLimited(it, MAX_TEXT_FILE).toString(Charsets.UTF_8) } }
+                        printHtml(ctx, name, "<pre style=\"white-space:pre-wrap\">${esc(t)}</pre>")
+                        toast("Choose \"Save as PDF\" in the print window")
+                    }
+                    "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> { val i = ImagesDoc(); i.items.add(ImgItem(uri, name)); doc = i }
+                    "pdf" -> toast("That file is already a PDF")
+                    else -> toast(".$ext cannot be converted yet. Supported: Word (.docx), Excel (.xlsx), text and images")
+                }
+            }
+            catch (e: CancellationException) { throw e }
+            catch (e: Throwable) { toast("Cannot create PDF: ${e.message ?: e.javaClass.simpleName}") }
+            finally { busy = false }
+        }
+    }
+    val filePdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) exportPdf(u) }
+
     val d = doc
     BackHandler(d != null) { doc = null }
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                if (d == null) Home({ opener.launch(arrayOf("*/*")) }, { doc = it })
+                if (d == null) Home({ opener.launch(arrayOf("*/*")) }, { doc = it }, { doc = ImagesDoc() }, { filePdfPicker.launch(arrayOf("*/*")) })
                 else {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton({ doc = null }) { Text("← Home") }
@@ -155,6 +194,7 @@ fun App(startUri: Uri?) {
                         is WordDoc -> WordScreen(d, save)
                         is SheetDoc -> SheetScreen(d, save)
                         is TextDoc -> TextScreen(d, save)
+                        is ImagesDoc -> ImagesScreen(d, save)
                     }
                 }
             }
@@ -164,7 +204,7 @@ fun App(startUri: Uri?) {
 }
 
 @Composable
-fun Home(onOpen: () -> Unit, onNew: (Doc) -> Unit) {
+fun Home(onOpen: () -> Unit, onNew: (Doc) -> Unit, onImagesPdf: () -> Unit, onFilePdf: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Text("Pager", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
         Text("Read, edit & print PDF, Word, Excel and text", Modifier.padding(bottom = 32.dp))
@@ -173,6 +213,9 @@ fun Home(onOpen: () -> Unit, onNew: (Doc) -> Unit) {
         OutlinedButton({ onNew(WordDoc("Untitled.docx", mutableStateListOf(Para("")), null, "")) }, Modifier.fillMaxWidth()) { Text("Word document") }
         OutlinedButton({ onNew(SheetDoc("Untitled.xlsx", listOf(Sheet("Sheet1", null, newGrid())), null)) }, Modifier.fillMaxWidth()) { Text("Excel spreadsheet") }
         OutlinedButton({ onNew(TextDoc("Untitled.txt", mutableStateOf(""))) }, Modifier.fillMaxWidth()) { Text("Text note") }
+        Text("Create PDF", Modifier.padding(top = 24.dp, bottom = 8.dp))
+        OutlinedButton(onImagesPdf, Modifier.fillMaxWidth()) { Text("From images (photos, scans)") }
+        OutlinedButton(onFilePdf, Modifier.fillMaxWidth()) { Text("From Word / Excel / text file") }
         Text("Maintained by Ni30", Modifier.padding(top = 32.dp), style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -188,12 +231,26 @@ fun Tog(on: Boolean, label: String, click: () -> Unit) = if (on) Button(click) {
 @Composable
 fun WordScreen(d: WordDoc, save: Saver) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var sel by remember { mutableIntStateOf(0) }
     val cur = d.paras.getOrNull(sel)
     Column(Modifier.fillMaxSize()) {
         Bar {
             Button({ save(d.name.withExt("docx")) { writeDocx(ctx, d, it) } }) { Text("Save") }
-            OutlinedButton({ printHtml(ctx, d.name, wordHtml(d.paras)) }) { Text("Print") }
+            OutlinedButton({
+                val src = d.src
+                if (src == null) printHtml(ctx, d.name, wordHtml(d.paras))
+                else scope.launch {
+                    try {
+                        val r = withContext(Dispatchers.IO) { docxToHtml(ctx, src, mergedDocxXml(d)) }
+                        printHtmlRaw(ctx, d.name, r.html, r.attrs())
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Throwable) {
+                        Toast.makeText(ctx, "Exact layout not available (${e.message}); printing simplified text", Toast.LENGTH_LONG).show()
+                        printHtml(ctx, d.name, wordHtml(d.paras))
+                    }
+                }
+            }) { Text("Print / PDF") }
             Tog(cur?.bold == true, "B") { cur?.let { it.bold = !it.bold } }
             Tog(cur?.italic == true, "I") { cur?.let { it.italic = !it.italic } }
             Tog((cur?.size ?: 0) >= 32, "Heading") { cur?.let { if (it.size >= 32) { it.size = 0; it.bold = false } else { it.size = 32; it.bold = true } } }
@@ -652,4 +709,37 @@ fun PdfScreen(d: PdfDoc, save: Saver) {
             }) { Text(if (a.kind == "edit") "Replace" else "Add") }
         },
         dismissButton = { TextButton({ ask = null }) { Text("Cancel") } })
+}
+
+// ===================== IMAGES -> PDF =====================
+@Composable
+fun ImagesScreen(d: ImagesDoc, save: Saver) {
+    val ctx = LocalContext.current
+    var a4 by remember { mutableStateOf(true) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { list ->
+        list.forEach { u -> if (d.items.size < 300) d.items.add(ImgItem(u, displayName(ctx, u))) }
+    }
+    LaunchedEffect(Unit) { if (d.items.isEmpty()) picker.launch(arrayOf("image/*")) }
+    Column(Modifier.fillMaxSize()) {
+        Bar {
+            Button({ picker.launch(arrayOf("image/*")) }) { Text("Add images") }
+            Tog(a4, "Page: A4") { a4 = true }
+            Tog(!a4, "Page: Image size") { a4 = false }
+            Button({
+                if (d.items.isEmpty()) Toast.makeText(ctx, "Add at least one image", Toast.LENGTH_SHORT).show()
+                else { val uris = d.items.map { it.uri }; val fit = a4; save("Images.pdf") { out -> imagesToPdf(ctx, uris, fit, out) } }
+            }) { Text("Create PDF") }
+        }
+        Text("One image per page, in this order. Photos are rotated upright automatically.", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall)
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            itemsIndexed(d.items) { i, m ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${i + 1}. ${m.name}", Modifier.weight(1f), maxLines = 1)
+                    TextButton({ if (i > 0) { d.items.removeAt(i); d.items.add(i - 1, m) } }) { Text("Up") }
+                    TextButton({ if (i < d.items.size - 1) { d.items.removeAt(i); d.items.add(i + 1, m) } }) { Text("Down") }
+                    TextButton({ d.items.removeAt(i) }) { Text("✕") }
+                }
+            }
+        }
+    }
 }

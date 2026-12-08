@@ -17,10 +17,15 @@ import java.io.FileOutputStream
 
 private var keep: WebView? = null
 
-/** Prints (or "Save as PDF") any HTML body through Android's system print dialog. */
-fun printHtml(ctx: Context, name: String, body: String) {
+/** Prints (or "Save as PDF") an HTML body through Android's system print dialog. */
+fun printHtml(ctx: Context, name: String, body: String, attrs: PrintAttributes? = null) {
     val html = "<html><head><meta charset=\"utf-8\"><style>body{font-family:sans-serif;font-size:12pt}" +
         "table{border-collapse:collapse}td{border:1px solid #888;padding:3px 6px;font-size:10pt}p{margin:0 0 6px}</style></head><body>$body</body></html>"
+    printHtmlRaw(ctx, name, html, attrs)
+}
+
+/** Prints a complete HTML document as-is (used for Word documents, which bring their own CSS). */
+fun printHtmlRaw(ctx: Context, name: String, html: String, attrs: PrintAttributes? = null) {
     val wv = WebView(ctx); keep = wv
     wv.settings.javaScriptEnabled = false
     wv.settings.allowFileAccess = false
@@ -38,7 +43,7 @@ fun printHtml(ctx: Context, name: String, body: String) {
                 override fun onWrite(p: Array<out PageRange>?, d: ParcelFileDescriptor?, c: CancellationSignal?, cb: WriteResultCallback?) = inner.onWrite(p, d, c, cb)
                 override fun onFinish() { inner.onFinish(); view.post { view.destroy() }; keep = null }
             }
-            (ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager).print(name, wrap, PrintAttributes.Builder().build())
+            (ctx.getSystemService(Context.PRINT_SERVICE) as PrintManager).print(name, wrap, attrs ?: PrintAttributes.Builder().build())
         }
     }
     wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)

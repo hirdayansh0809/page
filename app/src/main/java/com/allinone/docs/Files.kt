@@ -203,6 +203,9 @@ private fun mergeDocx(xml: String, paras: List<Para>): String {
     return sb.toString()
 }
 
+/** document.xml of a Word doc with the user's edits applied (null for new documents). */
+fun mergedDocxXml(d: WordDoc): String? = if (d.src != null && d.xml.isNotEmpty()) mergeDocx(d.xml, d.paras) else null
+
 fun writeDocx(ctx: Context, d: WordDoc, out: OutputStream) {
     val src = d.src
     if (src != null && d.xml.isNotEmpty()) {
