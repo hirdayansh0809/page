@@ -4,7 +4,7 @@ Maintainer: Ni30
 
 ## Get the APK (no PC setup)
 1. Create a free GitHub repo and upload this folder.
-2. Open the **Actions** tab -> "Build APK" runs automatically -> download `Pager-apk` -> unzip -> `app-debug.apk`.
+2. Open the **Actions** tab -> "Build APK" runs automatically -> download `Pager-apk` -> unzip -> `app-release.apk`.
 3. Copy it to your phone, tap it, allow "install unknown apps".
 
 ## Or build locally
@@ -22,13 +22,9 @@ Open the folder in Android Studio -> Run, or Build > Build APK(s).
 - No internet permission; files never leave the phone. Backups disabled.
 - Opens only content:// files. Size limits protect against zip bombs / huge files.
 - "Cover" and "Edit text" only hide old PDF text. Use **Redact** to remove text permanently (page becomes an image).
-- Signed release build: add repo secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD; otherwise CI builds a debug APK (test only).
 - Dependabot is enabled to keep GitHub Actions and libraries (incl. PDFBox-Android) updated.
 
-## Signed release APK (fewer install warnings)
-1. On a computer with Java: `keytool -genkeypair -v -keystore docsaio.jks -alias docsaio -keyalg RSA -keysize 2048 -validity 10000`
-2. Convert to text: Linux/Mac `base64 -w0 docsaio.jks` | Windows PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes("docsaio.jks"))`
-3. GitHub repo -> Settings -> Secrets and variables -> Actions -> New repository secret:
-   KEYSTORE_BASE64 (the text from step 2), KEYSTORE_PASSWORD, KEY_ALIAS (docsaio), KEY_PASSWORD
-4. Actions -> Run workflow -> download `app-release.apk`.
-Back up docsaio.jks and its passwords: if lost, you cannot publish updates over the installed app.
+## Signing
+The workflow builds a signed **release** APK with the key in `app/pager-release.jks` - no GitHub secrets needed.
+Because the key is the same every time, new builds install over old ones. The key is public (it is in the repo),
+so for Google Play publishing create your own private key instead.

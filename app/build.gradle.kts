@@ -7,17 +7,17 @@ android {
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
+    // Fixed signing key stored in the repo (no GitHub secrets needed) so every build has the same signature
+    // and new versions can be installed over old ones. NOTE: this key is not secret - fine for personal use,
+    // but use a private key if you ever publish the app on Google Play.
     signingConfigs {
         create("release") {
-            val p = System.getenv("KEYSTORE_PATH")
-            if (p != null) {
-                storeFile = file(p); storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS"); keyPassword = System.getenv("KEY_PASSWORD")
-            }
+            storeFile = file("pager-release.jks"); storePassword = "pagerapp"
+            keyAlias = "pager"; keyPassword = "pagerapp"
         }
     }
     buildTypes {
-        release { if (System.getenv("KEYSTORE_PATH") != null) signingConfig = signingConfigs.getByName("release") }
+        release { signingConfig = signingConfigs.getByName("release") }
     }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
